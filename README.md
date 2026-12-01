@@ -66,7 +66,7 @@ For individual repositories, create repository secrets and variables with the sa
 |-------|----------|---------|-------------|
 | `qualys_access_token` | Yes | - | Qualys API access token |
 | `qualys_pod` | Yes | `US3` | Qualys platform POD |
-| `scan_path` | No | Repo root | Directory to scan. Must be the root of a git checkout (QScanner 5.2+ fails on subdirectories and non-git directories) |
+| `scan_path` | No | Repo root | Directory to scan. Must be inside a git checkout. For a subdirectory, the repository root is scanned with everything outside the subdirectory excluded (QScanner 5.2+ only accepts a repository root) |
 | `exclude_dirs` | No | - | Directories to exclude |
 | `exclude_files` | No | - | File patterns to exclude |
 | `use_policy_evaluation` | No | `false` | Use Qualys cloud policy |
@@ -78,7 +78,7 @@ For individual repositories, create repository secrets and variables with the sa
 | `scan_secrets` | No | `false` | Enable secrets detection |
 | `offline_scan` | No | `false` | Offline scan (no cloud upload) |
 | `generate_sbom` | No | `false` | Generate SBOM |
-| `sbom_format` | No | `spdx` | SBOM format (spdx, cyclonedx, both). QScanner 5.2 does not write SPDX JSON for code scans; use `cyclonedx` |
+| `sbom_format` | No | `spdx` | SBOM format (spdx, cyclonedx, both). With QScanner 5.2 the SPDX output for code scans is tag-value (`*.spdx.xz`), not JSON |
 | `scan_timeout` | No | `300` | Scan timeout in seconds |
 | `upload_sarif` | No | `true` | Upload to GitHub Security tab |
 | `continue_on_error` | No | `false` | Continue on threshold violation |

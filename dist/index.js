@@ -31030,6 +31030,43 @@ const types_1 = __nccwpck_require__(9916);
 function sleep(seconds) {
     return new Promise((resolve) => setTimeout(resolve, seconds * 1000));
 }
+/**
+ * QScanner 5.2+ only accepts the root of a git repository as a code scan target.
+ * For a scan path inside a repository, return the repository root together with
+ * the excludes (relative to that root) that limit the scan to the scan path.
+ * Returns null when the scan path is not inside a git repository.
+ */
+function resolveGitScanScope(scanPath) {
+    const target = path.resolve(scanPath);
+    let gitRoot = target;
+    while (!fs.existsSync(path.join(gitRoot, '.git'))) {
+        const parent = path.dirname(gitRoot);
+        if (parent === gitRoot) {
+            return null;
+        }
+        gitRoot = parent;
+    }
+    const excludeDirs = [];
+    const excludeFiles = [];
+    const segments = path.relative(gitRoot, target).split(path.sep).filter(Boolean);
+    let current = gitRoot;
+    for (const segment of segments) {
+        for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+            if (entry.name === segment || entry.name === '.git') {
+                continue;
+            }
+            const relative = path.relative(gitRoot, path.join(current, entry.name)).split(path.sep).join('/');
+            if (entry.isDirectory()) {
+                excludeDirs.push(relative);
+            }
+            else {
+                excludeFiles.push(relative);
+            }
+        }
+        current = path.join(current, segment);
+    }
+    return { gitRoot, excludeDirs, excludeFiles };
+}
 async function runScanWithRetry(runner, scanOptions, maxAttempts, delaySeconds) {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         if (attempt > 1) {
@@ -31092,10 +31129,15 @@ async function run() {
         core.info('Qualys Code Scan (SCA)');
         core.info('='.repeat(60));
         core.info(`Scan Path: ${scanPath}`);
-        if (!fs.existsSync(path.join(path.resolve(scanPath), '.git'))) {
-            core.warning(`Scan path ${scanPath} is not the root of a git repository. QScanner 5.2+ only scans a git `
-                + 'repository root and will fail with exit code 10 otherwise. Check out the repository '
-                + '(actions/checkout) and leave scan_path at the repository root.');
+        const scanScope = resolveGitScanScope(scanPath);
+        if (!scanScope) {
+            core.warning(`Scan path ${scanPath} is not inside a git repository. QScanner 5.2+ only scans git `
+                + 'repositories and will fail with exit code 10. Check out the repository (actions/checkout) first.');
+        }
+        else if (scanScope.gitRoot !== path.resolve(scanPath)) {
+            core.info(`Scan path is inside the git repository at ${scanScope.gitRoot}. QScanner 5.2+ only accepts a `
+                + `repository root, so the root is scanned with ${scanScope.excludeDirs.length} directories and `
+                + `${scanScope.excludeFiles.length} files outside the scan path excluded.`);
         }
         core.info(`POD: ${pod}`);
         if (excludeDirs)
@@ -31125,13 +31167,14 @@ async function run() {
         const formats = ['json'];
         if (generateSbom) {
             if (sbomFormat === 'both') {
-                formats.push('spdx', 'cyclonedx');
+                formats.push('spdx', 'spdx-tlv', 'cyclonedx');
             }
             else if (sbomFormat === 'cyclonedx') {
                 formats.push('cyclonedx');
             }
             else {
-                formats.push('spdx');
+                // QScanner 5.2 does not write SPDX JSON for code scans; tag-value is still produced
+                formats.push('spdx', 'spdx-tlv');
             }
         }
         const validModes = ['inventory-only', 'scan-only', 'get-report', 'evaluate-policy'];
@@ -31139,10 +31182,13 @@ async function run() {
             ? scanMode
             : null;
         const defaultReportMode = usePolicyEvaluation ? 'evaluate-policy' : 'get-report';
+        const splitList = (value) => value.split(',').map((v) => v.trim()).filter(Boolean);
+        const mergedExcludeDirs = [...splitList(excludeDirs), ...(scanScope?.excludeDirs ?? [])];
+        const mergedExcludeFiles = [...splitList(excludeFiles), ...(scanScope?.excludeFiles ?? [])];
         const baseScanOptions = {
-            scanPath: path.resolve(scanPath),
-            excludeDirs: excludeDirs ? excludeDirs.split(',').map((d) => d.trim()).filter(Boolean) : undefined,
-            excludeFiles: excludeFiles ? excludeFiles.split(',').map((f) => f.trim()).filter(Boolean) : undefined,
+            scanPath: scanScope ? scanScope.gitRoot : path.resolve(scanPath),
+            excludeDirs: mergedExcludeDirs.length > 0 ? mergedExcludeDirs : undefined,
+            excludeFiles: mergedExcludeFiles.length > 0 ? mergedExcludeFiles : undefined,
             scanTypes,
             format: formats,
             reportFormat: ['sarif', 'json'],
@@ -31212,7 +31258,7 @@ async function run() {
             }
             else if (result.success) {
                 core.warning(`SBOM generation was requested (sbom_format: ${sbomFormat}) but QScanner produced no SBOM file. `
-                    + 'QScanner 5.2 does not write SPDX JSON for code scans; use sbom_format: cyclonedx.');
+                    + 'Check the QScanner output above.');
             }
         }
         core.info('');
