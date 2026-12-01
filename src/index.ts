@@ -95,6 +95,13 @@ async function run(): Promise<void> {
     core.info('Qualys Code Scan (SCA)');
     core.info('='.repeat(60));
     core.info(`Scan Path: ${scanPath}`);
+    if (!fs.existsSync(path.join(path.resolve(scanPath), '.git'))) {
+      core.warning(
+        `Scan path ${scanPath} is not the root of a git repository. QScanner 5.2+ only scans a git `
+        + 'repository root and will fail with exit code 10 otherwise. Check out the repository '
+        + '(actions/checkout) and leave scan_path at the repository root.'
+      );
+    }
     core.info(`POD: ${pod}`);
     if (excludeDirs) core.info(`Exclude Dirs: ${excludeDirs}`);
     if (excludeFiles) core.info(`Exclude Files: ${excludeFiles}`);
@@ -211,9 +218,17 @@ async function run(): Promise<void> {
 
     if (generateSbom && fs.existsSync(result.outputDir)) {
       const files = fs.readdirSync(result.outputDir);
-      const sbomFiles = files.filter((f) => f.includes('spdx') || f.includes('cyclonedx'));
+      // QScanner names SBOMs *-ScanResult.spdx.json.xz and *-ScanResult.cdx.json.xz
+      const sbomFiles = files.filter(
+        (f) => f.includes('.spdx.') || f.includes('.cdx.') || f.includes('cyclonedx')
+      );
       if (sbomFiles.length > 0) {
         sbomPath = path.join(result.outputDir, sbomFiles[0]);
+      } else if (result.success) {
+        core.warning(
+          `SBOM generation was requested (sbom_format: ${sbomFormat}) but QScanner produced no SBOM file. `
+          + 'QScanner 5.2 does not write SPDX JSON for code scans; use sbom_format: cyclonedx.'
+        );
       }
     }
 
@@ -279,9 +294,17 @@ async function run(): Promise<void> {
     let passed = true;
     let failureReason = '';
 
+    const scannerErrored = result.exitCode !== QScannerExitCode.SUCCESS
+      && result.exitCode !== QScannerExitCode.POLICY_EVALUATION_DENY
+      && result.exitCode !== QScannerExitCode.POLICY_EVALUATION_AUDIT;
+
     if (reportFetchFailed) {
       passed = false;
       failureReason = `Failed to retrieve vulnerability report from Qualys cloud (exit code ${result.exitCode})`;
+    } else if (scannerErrored) {
+      // Without this a scanner failure yields no report, zero findings and a false pass
+      passed = false;
+      failureReason = `QScanner failed with exit code ${result.exitCode}; no scan results were produced`;
     } else if (usePolicyEvaluation) {
       if (result.exitCode === QScannerExitCode.POLICY_EVALUATION_DENY) {
         passed = false;
