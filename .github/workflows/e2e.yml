@@ -1,0 +1,111 @@
+name: E2E (published action)
+
+# Runs the published action (nelssec/qualys-code-scan@v1) end to end.
+# Needs the QUALYS_ACCESS_TOKEN secret and the QUALYS_POD variable.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  root:
+    name: Repository root
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan
+        id: scan
+        uses: nelssec/qualys-code-scan@v1
+        with:
+          qualys_access_token: ${{ secrets.QUALYS_ACCESS_TOKEN }}
+          qualys_pod: ${{ vars.QUALYS_POD }}
+          max_critical: -1
+          max_high: -1
+          generate_sbom: true
+          sbom_format: both
+          upload_sarif: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify outputs
+        env:
+          PASSED: ${{ steps.scan.outputs.scan_passed }}
+          COUNT: ${{ steps.scan.outputs.vulnerability_count }}
+          SARIF: ${{ steps.scan.outputs.sarif_path }}
+          SBOM: ${{ steps.scan.outputs.sbom_path }}
+        run: |
+          echo "scan_passed=$PASSED vulnerability_count=$COUNT"
+          echo "sarif_path=$SARIF"
+          echo "sbom_path=$SBOM"
+          test "$PASSED" = "true"
+          test -s "$SARIF"
+          test -s "$SBOM"
+          test "$COUNT" -gt 0
+          /tmp/qscanner-github/qscanner --version
+
+  subdirectory:
+    name: Subdirectory scan path
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create a subdirectory holding the only manifests to scan
+        run: |
+          mkdir -p e2e/app
+          cp package.json package-lock.json e2e/app/
+      - name: Scan
+        id: scan
+        uses: nelssec/qualys-code-scan@v1
+        with:
+          qualys_access_token: ${{ secrets.QUALYS_ACCESS_TOKEN }}
+          qualys_pod: ${{ vars.QUALYS_POD }}
+          scan_path: e2e/app
+          max_critical: -1
+          max_high: -1
+          generate_sbom: true
+          sbom_format: spdx
+          upload_sarif: false
+      - name: Verify outputs
+        env:
+          PASSED: ${{ steps.scan.outputs.scan_passed }}
+          COUNT: ${{ steps.scan.outputs.vulnerability_count }}
+          SARIF: ${{ steps.scan.outputs.sarif_path }}
+          SBOM: ${{ steps.scan.outputs.sbom_path }}
+        run: |
+          echo "scan_passed=$PASSED vulnerability_count=$COUNT"
+          echo "sarif_path=$SARIF"
+          echo "sbom_path=$SBOM"
+          test "$PASSED" = "true"
+          test -s "$SARIF"
+          test -s "$SBOM"
+          test "$COUNT" -gt 0
+          # Every finding must be located inside the scan path
+          OUTSIDE=$(jq '[.runs[].results[].locations[]?.physicalLocation.artifactLocation.uri | select(startswith("e2e/app/") | not)] | length' "$SARIF")
+          jq -r '[.runs[].results[].locations[]?.physicalLocation.artifactLocation.uri] | unique | .[]' "$SARIF"
+          echo "findings outside scan path: $OUTSIDE"
+          test "$OUTSIDE" -eq 0
+
+  not-a-repository:
+    name: Scan path outside a git repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create a directory that is not a git repository
+        run: mkdir -p "$RUNNER_TEMP/plain" && echo '{"name":"plain","version":"1.0.0"}' > "$RUNNER_TEMP/plain/package.json"
+      - name: Scan
+        id: scan
+        uses: nelssec/qualys-code-scan@v1
+        with:
+          qualys_access_token: ${{ secrets.QUALYS_ACCESS_TOKEN }}
+          qualys_pod: ${{ vars.QUALYS_POD }}
+          scan_path: ${{ runner.temp }}/plain
+          continue_on_error: true
+          upload_sarif: false
+      - name: Verify the scan was reported as failed
+        env:
+          PASSED: ${{ steps.scan.outputs.scan_passed }}
+        run: |
+          echo "scan_passed=$PASSED"
+          test "$PASSED" = "false"
