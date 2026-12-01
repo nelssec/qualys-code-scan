@@ -25,7 +25,7 @@ export const POD_GATEWAY_URLS: Record<string, string> = {
 export interface QScannerOptions {
   mode: 'inventory-only' | 'scan-only' | 'get-report' | 'evaluate-policy';
   scanTypes?: ('pkg' | 'secret' | 'malware' | 'fileinsight' | 'compliance')[];
-  format?: ('json' | 'table' | 'spdx' | 'cyclonedx' | 'sarif')[];
+  format?: ('json' | 'table' | 'spdx' | 'spdx-tlv' | 'cyclonedx' | 'sarif')[];
   reportFormat?: ('table' | 'sarif' | 'json')[];
   outputDir?: string;
   policyTags?: string[];
