@@ -190,6 +190,10 @@ Enable `create_issues: true` to automatically create GitHub Issues for vulnerabi
 - Qualys Account: Container Security module with API access
 - GitHub: Repository with Actions enabled
 
+## Pull Requests and Tags
+
+QScanner 5.2+ identifies a code scan by repository URL, branch and commit, and Qualys does not return the vulnerability report for a detached HEAD. `actions/checkout` leaves a pull request's merge commit and a pushed tag detached, so the action checks a detached HEAD out on a branch named after `GITHUB_REF`: `pull/<number>/merge` for a pull request, `tags/<name>` for a tag. Branch checkouts are left as they are.
+
 ## License
 
 MIT
