@@ -31022,6 +31022,7 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 const core = __importStar(__nccwpck_require__(7484));
 const path = __importStar(__nccwpck_require__(6928));
 const fs = __importStar(__nccwpck_require__(9896));
+const child_process_1 = __nccwpck_require__(5317);
 const QScannerRunner_1 = __nccwpck_require__(1912);
 const ThresholdEvaluator_1 = __nccwpck_require__(1180);
 const uploader_1 = __nccwpck_require__(5713);
@@ -31066,6 +31067,46 @@ function resolveGitScanScope(scanPath) {
         current = path.join(current, segment);
     }
     return { gitRoot, excludeDirs, excludeFiles };
+}
+/**
+ * Branch to check a detached HEAD out on: the branch itself for a branch ref, otherwise the ref
+ * without "refs/" (pull/<number>/merge for a pull request, tags/<name> for a tag).
+ */
+function branchForDetachedHead(ref, sha) {
+    if (ref.startsWith('refs/heads/')) {
+        return ref.slice('refs/heads/'.length);
+    }
+    if (ref.startsWith('refs/')) {
+        return ref.slice('refs/'.length);
+    }
+    return `detached/${sha.slice(0, 12)}`;
+}
+/**
+ * QScanner 5.2+ identifies a code scan by repository URL, branch and commit, and Qualys never
+ * returns the vulnerability report for a detached HEAD: every poll is HTTP 404 until the scan
+ * gives up with exit code 40. actions/checkout leaves a pull request's merge commit and a pushed
+ * tag detached, so check a detached HEAD out on a branch named after the workflow's ref.
+ */
+function ensureBranchCheckout(gitRoot) {
+    const git = (...args) => (0, child_process_1.execFileSync)('git', args, { cwd: gitRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    try {
+        git('symbolic-ref', '-q', 'HEAD');
+        return;
+    }
+    catch {
+        // Detached HEAD: symbolic-ref exits non-zero.
+    }
+    let branch = '';
+    try {
+        const sha = git('rev-parse', 'HEAD');
+        branch = branchForDetachedHead(process.env.GITHUB_REF || '', sha);
+        git('checkout', '--quiet', '-B', branch);
+        core.info(`HEAD was detached at ${sha.slice(0, 12)}; checked it out as branch ${branch}, which QScanner 5.2+ needs for the vulnerability report.`);
+    }
+    catch (error) {
+        core.warning(`HEAD is detached and could not be checked out as branch ${branch || '(unknown)'}: `
+            + `${error instanceof Error ? error.message : error}. Qualys may not return the vulnerability report.`);
+    }
 }
 async function runScanWithRetry(runner, scanOptions, maxAttempts, delaySeconds) {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -31138,6 +31179,9 @@ async function run() {
             core.info(`Scan path is inside the git repository at ${scanScope.gitRoot}. QScanner 5.2+ only accepts a `
                 + `repository root, so the root is scanned with ${scanScope.excludeDirs.length} directories and `
                 + `${scanScope.excludeFiles.length} files outside the scan path excluded.`);
+        }
+        if (scanScope) {
+            ensureBranchCheckout(scanScope.gitRoot);
         }
         core.info(`POD: ${pod}`);
         if (excludeDirs)
